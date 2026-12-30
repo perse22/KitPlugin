@@ -343,6 +343,7 @@ public class KitPlugin extends JavaPlugin implements Listener {
         }
         int[] layout = layout(p, name, kit);
         PlayerInventory inv = p.getInventory();
+        inv.clear(); // vide inventaire, armure et main gauche
         List<ItemStack> overflow = new ArrayList<>();
         for (int i = 0; i < SIZE; i++) {
             if (layout[i] < 0) continue;
