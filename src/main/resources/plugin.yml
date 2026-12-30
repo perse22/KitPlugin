@@ -1,0 +1,22 @@
+name: KitPlugin
+version: '1.0'
+main: fr.kits.KitPlugin
+api-version: '1.21.11'
+commands:
+  kit:
+    description: Personnaliser un kit
+    usage: "/kit | /kit edit <nom> | /kit reset <nom>"
+    permission: kit.use
+  trim:
+    description: Choisir le trim d'armure de ses kits
+    usage: "/trim"
+    permission: kit.use
+  kitadmin:
+    description: Gerer les kits
+    usage: "/kitadmin create|update <nom> [delai_secondes] | /kitadmin delete|npc <nom> | /kitadmin removenpc"
+    permission: kit.admin
+permissions:
+  kit.use:
+    default: true
+  kit.admin:
+    default: op
