@@ -94,8 +94,9 @@ public class KitPlugin extends JavaPlugin implements Listener {
             openTrim(p, null);
             return true;
         }
-        if (args.length > 0 && !args[0].equalsIgnoreCase("edit") && !args[0].equalsIgnoreCase("reset")) {
-            msg(p, "Va voir le PNJ du kit pour le recuperer.", NamedTextColor.YELLOW);
+        boolean perso = args.length > 0 && (args[0].equalsIgnoreCase("edit") || args[0].equalsIgnoreCase("reset"));
+        if (!perso && !p.hasPermission("kit.admin")) {
+            msg(p, "Tu n'as pas la permission.", NamedTextColor.RED);
             return true;
         }
         if (args.length == 0) {
@@ -115,6 +116,8 @@ public class KitPlugin extends JavaPlugin implements Listener {
             players.set(p.getUniqueId() + ".layouts." + name, null);
             savePlayers();
             msg(p, "Kit remis par defaut.", NamedTextColor.GREEN);
+        } else {
+            give(p, name, kit);
         }
         return true;
     }
