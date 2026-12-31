@@ -130,6 +130,16 @@ public class KitPlugin extends JavaPlugin implements Listener {
             players.set(p.getUniqueId() + ".layouts." + name, null);
             savePlayers();
             msg(p, "Kit remis par defaut.", NamedTextColor.GREEN);
+        } else if (args.length > 1) {
+            // /kit <nom> <pseudo> (reserve aux admins, verifie plus haut)
+            Player target = Bukkit.getPlayerExact(args[1]);
+            if (target == null) {
+                msg(p, "Ce joueur n'est pas connecte.", NamedTextColor.RED);
+            } else {
+                players.set(target.getUniqueId() + ".used." + name, null); // ignore le delai
+                give(target, name, kit);
+                msg(p, "Kit " + title(name) + " donne a " + target.getName() + ".", NamedTextColor.GREEN);
+            }
         } else {
             give(p, name, kit);
         }
