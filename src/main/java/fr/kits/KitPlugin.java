@@ -4,6 +4,11 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
+import org.bukkit.event.player.PlayerMoveEvent;
+import org.bukkit.potion.PotionEffect;
+import org.bukkit.potion.PotionEffectType;
+import net.kyori.adventure.title.Title;
+import java.time.Duration;
 import org.bukkit.Location;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.inventory.ClickType;
@@ -86,6 +91,10 @@ public class KitPlugin extends JavaPlugin implements Listener {
             kits.put(name, new Kit(items, yml.getLong(name + ".cooldown")));
             titles.put(name, yml.getString(name + ".title", name));
         }
+        // case de l'enclume (0 a 8), modifiable dans config.yml
+        getConfig().addDefault("spawn.slot", 8);
+        getConfig().options().copyDefaults(true);
+        saveConfig();
         getServer().getPluginManager().registerEvents(this, this);
         getServer().getScheduler().runTaskTimer(this, this::updateAnvils, 20L, 10L);
     }
@@ -464,7 +473,6 @@ public class KitPlugin extends JavaPlugin implements Listener {
     }
 
     // ---------- Enclume du spawn ----------
-    private static final int ANVIL_SLOT = 8; // 9e case de la barre rapide
 
     private static class CustomMenu implements InventoryHolder {
         Inventory inv;
@@ -513,13 +521,17 @@ public class KitPlugin extends JavaPlugin implements Listener {
                 }
                 continue;
             }
-            ItemStack current = inv.getItem(ANVIL_SLOT);
+            int anvilSlot = Math.max(0, Math.min(8, getConfig().getInt("spawn.slot", 8)));
+            for (int i = 0; i < SIZE; i++) {
+                if (i != anvilSlot && isAnvil(inv.getItem(i))) inv.setItem(i, null); // ancienne case
+            }
+            ItemStack current = inv.getItem(anvilSlot);
             if (current == null || current.isEmpty()) {
                 ItemStack anvil = button(Material.ANVIL, "Customize");
                 ItemMeta meta = anvil.getItemMeta();
                 meta.getPersistentDataContainer().set(anvilKey(), PersistentDataType.BYTE, (byte) 1);
                 anvil.setItemMeta(meta);
-                inv.setItem(ANVIL_SLOT, anvil);
+                inv.setItem(anvilSlot, anvil);
             }
         }
     }
@@ -588,7 +600,47 @@ public class KitPlugin extends JavaPlugin implements Listener {
         return Arrays.equals(a, b) ? result : def;
     }
 
+    private final Set<UUID> countingDown = new HashSet<>();
+
+    // 1 s de pause, puis 3, 2, 1, puis le kit
     private void give(Player p, String name, Kit kit) {
+        UUID id = p.getUniqueId();
+        long left = players.getLong(id + ".used." + name) + kit.cooldown() * 1000 - System.currentTimeMillis();
+        if (left > 0 && !p.hasPermission("kit.admin")) {
+            msg(p, "Please wait " + (left + 999) / 1000 + " s.", NamedTextColor.RED);
+            return;
+        }
+        if (!countingDown.add(id)) return; // deja en cours
+        p.addPotionEffect(new PotionEffect(PotionEffectType.DARKNESS, 80, 0, false, false, false));
+        for (int i = 3; i >= 1; i--) {
+            int number = i;
+            Bukkit.getScheduler().runTaskLater(this, () -> {
+                if (p.isOnline()) p.showTitle(Title.title(Component.text(number, NamedTextColor.GOLD), Component.empty(),
+                        Title.Times.times(Duration.ZERO, Duration.ofSeconds(1), Duration.ZERO)));
+            }, 20L * (4 - i));
+        }
+        Bukkit.getScheduler().runTaskLater(this, () -> {
+            countingDown.remove(id);
+            // le joueur a pu se deconnecter, et le kit changer, pendant le compte a rebours
+            if (p.isOnline() && kits.get(name) == kit) deliver(p, name, kit);
+        }, 80L);
+    }
+
+    // Bloque les deplacements pendant le compte a rebours (on peut regarder autour et tomber)
+    @EventHandler
+    public void onFreeze(PlayerMoveEvent e) {
+        if (!countingDown.contains(e.getPlayer().getUniqueId())) return;
+        Location from = e.getFrom();
+        Location to = e.getTo();
+        if (from.getX() == to.getX() && from.getZ() == to.getZ() && to.getY() <= from.getY()) return;
+        Location stay = from.clone();
+        stay.setY(Math.min(from.getY(), to.getY()));
+        stay.setYaw(to.getYaw());
+        stay.setPitch(to.getPitch());
+        e.setTo(stay);
+    }
+
+    private void deliver(Player p, String name, Kit kit) {
         String path = p.getUniqueId() + ".used." + name;
         long left = players.getLong(path) + kit.cooldown() * 1000 - System.currentTimeMillis();
         if (left > 0 && !p.hasPermission("kit.admin")) {
