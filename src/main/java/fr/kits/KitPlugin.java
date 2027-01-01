@@ -601,6 +601,7 @@ public class KitPlugin extends JavaPlugin implements Listener {
     }
 
     private final Set<UUID> countingDown = new HashSet<>();
+    private final Set<UUID> frozen = new HashSet<>();
 
     // 1 s de pause, puis 3, 2, 1, puis le kit
     private void give(Player p, String name, Kit kit) {
@@ -611,7 +612,12 @@ public class KitPlugin extends JavaPlugin implements Listener {
             return;
         }
         if (!countingDown.add(id)) return; // deja en cours
-        p.addPotionEffect(new PotionEffect(PotionEffectType.DARKNESS, 80, 0, false, false, false));
+        // apres la pause de 1 s : obscurite et blocage
+        Bukkit.getScheduler().runTaskLater(this, () -> {
+            if (!p.isOnline()) return;
+            frozen.add(id);
+            p.addPotionEffect(new PotionEffect(PotionEffectType.DARKNESS, 60, 0, false, false, false));
+        }, 20L);
         for (int i = 3; i >= 1; i--) {
             int number = i;
             Bukkit.getScheduler().runTaskLater(this, () -> {
@@ -621,6 +627,7 @@ public class KitPlugin extends JavaPlugin implements Listener {
         }
         Bukkit.getScheduler().runTaskLater(this, () -> {
             countingDown.remove(id);
+            frozen.remove(id);
             // le joueur a pu se deconnecter, et le kit changer, pendant le compte a rebours
             if (p.isOnline() && kits.get(name) == kit) deliver(p, name, kit);
         }, 80L);
@@ -629,7 +636,7 @@ public class KitPlugin extends JavaPlugin implements Listener {
     // Bloque les deplacements pendant le compte a rebours (on peut regarder autour et tomber)
     @EventHandler
     public void onFreeze(PlayerMoveEvent e) {
-        if (!countingDown.contains(e.getPlayer().getUniqueId())) return;
+        if (!frozen.contains(e.getPlayer().getUniqueId())) return;
         Location from = e.getFrom();
         Location to = e.getTo();
         if (from.getX() == to.getX() && from.getZ() == to.getZ() && to.getY() <= from.getY()) return;
