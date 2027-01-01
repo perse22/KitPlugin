@@ -4,6 +4,8 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
+import org.bukkit.Sound;
+import org.bukkit.event.player.PlayerArmorStandManipulateEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
@@ -165,6 +167,10 @@ public class KitPlugin extends JavaPlugin implements Listener {
     private boolean admin(CommandSender sender, String[] args) {
         if (args.length == 1 && args[0].equalsIgnoreCase("removenpc")) {
             removeNpc(sender);
+            return true;
+        }
+        if (args.length >= 1 && args[0].equalsIgnoreCase("item")) {
+            itemCommand(sender, args);
             return true;
         }
         if (args.length >= 1 && args[0].equalsIgnoreCase("setspawn")) {
@@ -485,7 +491,103 @@ public class KitPlugin extends JavaPlugin implements Listener {
 
     private boolean isAnvil(ItemStack item) {
         return item != null && item.hasItemMeta()
-                && item.getItemMeta().getPersistentDataContainer().has(anvilKey());
+                && (item.getItemMeta().getPersistentDataContainer().has(anvilKey())
+                || item.getItemMeta().getPersistentDataContainer().has(itemKey()));
+    }
+
+    private NamespacedKey itemKey() {
+        return new NamespacedKey(this, "spawnitem");
+    }
+
+    private Map<Integer, ItemStack> spawnItems() {
+        Map<Integer, ItemStack> result = new HashMap<>();
+        ItemStack anvil = button(Material.ANVIL, "Customize");
+        ItemMeta meta = anvil.getItemMeta();
+        meta.getPersistentDataContainer().set(anvilKey(), PersistentDataType.BYTE, (byte) 1);
+        anvil.setItemMeta(meta);
+        result.put(Math.max(0, Math.min(8, getConfig().getInt("spawn.slot", 8))), anvil);
+        ConfigurationSection sec = getConfig().getConfigurationSection("items");
+        if (sec != null) {
+            for (String name : sec.getKeys(false)) {
+                ItemStack item = sec.getItemStack(name + ".item");
+                if (item != null) result.putIfAbsent(sec.getInt(name + ".slot"), item);
+            }
+        }
+        return result;
+    }
+
+    private void itemCommand(CommandSender sender, String[] args) {
+        String help = "/kitadmin item add <name> <slot 1-9> <action> | action <name> <action> | remove <name> | list";
+        String sub = args.length > 1 ? args[1].toLowerCase(Locale.ROOT) : "";
+        ConfigurationSection sec = getConfig().getConfigurationSection("items");
+        if (sub.equals("list")) {
+            msg(sender, "Items: " + (sec == null ? "none" : String.join(", ", sec.getKeys(false))), NamedTextColor.GOLD);
+            return;
+        }
+        if (args.length < 3 || !args[2].matches("[A-Za-z0-9_-]+")) {
+            msg(sender, help, NamedTextColor.RED);
+            return;
+        }
+        String name = args[2].toLowerCase(Locale.ROOT);
+        String path = "items." + name;
+        if (sub.equals("add") && args.length >= 5 && sender instanceof Player p) {
+            ItemStack hand = p.getInventory().getItemInMainHand();
+            int slot;
+            try {
+                slot = Integer.parseInt(args[3]) - 1;
+            } catch (NumberFormatException e) {
+                slot = -1;
+            }
+            Map<Integer, ItemStack> used = spawnItems();
+            boolean sameSlot = getConfig().contains(path) && getConfig().getInt(path + ".slot") == slot;
+            if (hand.isEmpty() || isAnvil(hand) || slot < 0 || slot > 8 || (used.containsKey(slot) && !sameSlot)) {
+                msg(sender, "Hold a normal item and choose a free slot (1-9).", NamedTextColor.RED);
+                return;
+            }
+            ItemStack item = hand.asOne();
+            ItemMeta meta = item.getItemMeta();
+            meta.getPersistentDataContainer().set(itemKey(), PersistentDataType.STRING, name);
+            item.setItemMeta(meta);
+            getConfig().set(path + ".slot", slot);
+            getConfig().set(path + ".item", item);
+            getConfig().set(path + ".actions", List.of(String.join(" ", Arrays.copyOfRange(args, 4, args.length))));
+        } else if (sub.equals("action") && args.length >= 4 && getConfig().contains(path)) {
+            List<String> actions = getConfig().getStringList(path + ".actions");
+            actions.add(String.join(" ", Arrays.copyOfRange(args, 3, args.length)));
+            getConfig().set(path + ".actions", actions);
+        } else if (sub.equals("remove") && getConfig().contains(path)) {
+            getConfig().set(path, null);
+        } else {
+            msg(sender, help, NamedTextColor.RED);
+            return;
+        }
+        saveConfig();
+        msg(sender, "Item " + name + " saved.", NamedTextColor.GREEN);
+    }
+
+    // action : "commande" (par le joueur), "console:commande" ou "message:texte"
+    private void runActions(Player p, String name) {
+        for (String raw : getConfig().getStringList("items." + name + ".actions")) {
+            String action = raw.replace("{player}", p.getName());
+            if (action.startsWith("console:")) {
+                Bukkit.dispatchCommand(Bukkit.getConsoleSender(), action.substring(8).trim().replaceFirst("^/", ""));
+            } else if (action.startsWith("message:")) {
+                msg(p, action.substring(8).trim(), NamedTextColor.WHITE);
+            } else {
+                p.performCommand(action.replaceFirst("^/", ""));
+            }
+        }
+    }
+
+    @EventHandler
+    public void onLockedEntityUse(PlayerInteractEntityEvent e) {
+        // empeche de mettre un objet verrouille dans un cadre
+        if (isAnvil(e.getPlayer().getInventory().getItem(e.getHand()))) e.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onLockedArmorStand(PlayerArmorStandManipulateEvent e) {
+        if (isAnvil(e.getPlayerItem())) e.setCancelled(true);
     }
 
     private void setSpawnZone(CommandSender sender, String[] args) {
@@ -515,23 +617,15 @@ public class KitPlugin extends JavaPlugin implements Listener {
             boolean inside = spawn != null && p.getWorld().equals(spawn.getWorld())
                     && p.getLocation().distanceSquared(spawn) <= radius * radius;
             PlayerInventory inv = p.getInventory();
-            if (!inside) {
-                for (int i = 0; i < SIZE; i++) {
-                    if (isAnvil(inv.getItem(i))) inv.setItem(i, null);
-                }
-                continue;
-            }
-            int anvilSlot = Math.max(0, Math.min(8, getConfig().getInt("spawn.slot", 8)));
+            Map<Integer, ItemStack> wanted = inside ? spawnItems() : Map.of();
             for (int i = 0; i < SIZE; i++) {
-                if (i != anvilSlot && isAnvil(inv.getItem(i))) inv.setItem(i, null); // ancienne case
-            }
-            ItemStack current = inv.getItem(anvilSlot);
-            if (current == null || current.isEmpty()) {
-                ItemStack anvil = button(Material.ANVIL, "Customize");
-                ItemMeta meta = anvil.getItemMeta();
-                meta.getPersistentDataContainer().set(anvilKey(), PersistentDataType.BYTE, (byte) 1);
-                anvil.setItemMeta(meta);
-                inv.setItem(anvilSlot, anvil);
+                ItemStack current = inv.getItem(i);
+                ItemStack want = wanted.get(i);
+                if (isAnvil(current) && (want == null || !current.isSimilar(want))) {
+                    inv.setItem(i, null);
+                    current = null;
+                }
+                if (want != null && (current == null || current.isEmpty())) inv.setItem(i, want.clone());
             }
         }
     }
@@ -548,7 +642,10 @@ public class KitPlugin extends JavaPlugin implements Listener {
     public void onAnvilUse(PlayerInteractEvent e) {
         if (!isAnvil(e.getItem()) || !e.getAction().isRightClick()) return;
         e.setCancelled(true); // empeche de poser l'enclume
-        if (e.getHand() == EquipmentSlot.HAND && e.getPlayer().hasPermission("kit.use")) openCustomMenu(e.getPlayer());
+        if (e.getHand() != EquipmentSlot.HAND) return;
+        String custom = e.getItem().getItemMeta().getPersistentDataContainer().get(itemKey(), PersistentDataType.STRING);
+        if (custom != null) runActions(e.getPlayer(), custom);
+        else if (e.getPlayer().hasPermission("kit.use")) openCustomMenu(e.getPlayer());
     }
 
     @EventHandler
@@ -621,6 +718,7 @@ public class KitPlugin extends JavaPlugin implements Listener {
         for (int i = 3; i >= 1; i--) {
             int number = i;
             Bukkit.getScheduler().runTaskLater(this, () -> {
+                if (p.isOnline()) p.playSound(p.getLocation(), Sound.BLOCK_NOTE_BLOCK_HAT, 1f, 1f);
                 if (p.isOnline()) p.showTitle(Title.title(Component.text(number, NamedTextColor.GOLD), Component.empty(),
                         Title.Times.times(Duration.ZERO, Duration.ofSeconds(1), Duration.ZERO)));
             }, 20L * (4 - i));
@@ -671,6 +769,7 @@ public class KitPlugin extends JavaPlugin implements Listener {
         players.set(path, System.currentTimeMillis());
         savePlayers();
         msg(p, "Kit " + title(name) + " received!", NamedTextColor.GREEN);
+        p.playSound(p.getLocation(), Sound.ENTITY_EXPERIENCE_ORB_PICKUP, 1f, 1f);
     }
 
     // Menu : lignes 1-3 = inventaire, ligne 4 = barre rapide, ligne 5 = main gauche + bouton
