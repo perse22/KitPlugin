@@ -4,6 +4,12 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
+import org.bukkit.Location;
+import org.bukkit.event.entity.PlayerDeathEvent;
+import org.bukkit.event.inventory.ClickType;
+import org.bukkit.event.player.PlayerDropItemEvent;
+import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.player.PlayerSwapHandItemsEvent;
 import io.papermc.paper.event.player.AsyncChatEvent;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.event.EventPriority;
@@ -81,6 +87,7 @@ public class KitPlugin extends JavaPlugin implements Listener {
             titles.put(name, yml.getString(name + ".title", name));
         }
         getServer().getPluginManager().registerEvents(this, this);
+        getServer().getScheduler().runTaskTimer(this, this::updateAnvils, 20L, 10L);
     }
 
     @Override
@@ -96,7 +103,7 @@ public class KitPlugin extends JavaPlugin implements Listener {
     public boolean onCommand(CommandSender sender, Command cmd, String label, String[] args) {
         if (cmd.getName().equals("kitadmin")) return admin(sender, args);
         if (!(sender instanceof Player p)) {
-            msg(sender, "Commande reservee aux joueurs.", NamedTextColor.RED);
+            msg(sender, "Only players can use this command.", NamedTextColor.RED);
             return true;
         }
         if (cmd.getName().equals("trim")) {
@@ -105,11 +112,11 @@ public class KitPlugin extends JavaPlugin implements Listener {
         }
         boolean perso = args.length > 0 && (args[0].equalsIgnoreCase("edit") || args[0].equalsIgnoreCase("reset"));
         if (!perso && !p.hasPermission("kit.admin")) {
-            msg(p, "Tu n'as pas la permission.", NamedTextColor.RED);
+            msg(p, "You don't have permission.", NamedTextColor.RED);
             return true;
         }
         if (args.length == 0) {
-            msg(p, "Kits : " + (kits.isEmpty() ? "aucun" : String.join(", ", kits.keySet().stream().map(this::title).toList())), NamedTextColor.GOLD);
+            msg(p, "Kits: " + (kits.isEmpty() ? "none" : String.join(", ", kits.keySet().stream().map(this::title).toList())), NamedTextColor.GOLD);
             return true;
         }
         boolean edit = args[0].equalsIgnoreCase("edit");
@@ -123,22 +130,22 @@ public class KitPlugin extends JavaPlugin implements Listener {
         name = idOf(name);
         Kit kit = name == null ? null : kits.get(name);
         if (kit == null) {
-            msg(p, "Ce kit n'existe pas.", NamedTextColor.RED);
+            msg(p, "This kit doesn't exist.", NamedTextColor.RED);
         } else if (edit) {
             openEditor(p, name, kit);
         } else if (reset) {
             players.set(p.getUniqueId() + ".layouts." + name, null);
             savePlayers();
-            msg(p, "Kit remis par defaut.", NamedTextColor.GREEN);
+            msg(p, "Kit layout reset to default.", NamedTextColor.GREEN);
         } else if (args.length > 1) {
             // /kit <nom> <pseudo> (reserve aux admins, verifie plus haut)
             Player target = Bukkit.getPlayerExact(args[1]);
             if (target == null) {
-                msg(p, "Ce joueur n'est pas connecte.", NamedTextColor.RED);
+                msg(p, "That player is not online.", NamedTextColor.RED);
             } else {
                 players.set(target.getUniqueId() + ".used." + name, null); // ignore le delai
                 give(target, name, kit);
-                msg(p, "Kit " + title(name) + " donne a " + target.getName() + ".", NamedTextColor.GREEN);
+                msg(p, "Kit " + title(name) + " given to " + target.getName() + ".", NamedTextColor.GREEN);
             }
         } else {
             give(p, name, kit);
@@ -151,16 +158,20 @@ public class KitPlugin extends JavaPlugin implements Listener {
             removeNpc(sender);
             return true;
         }
+        if (args.length >= 1 && args[0].equalsIgnoreCase("setspawn")) {
+            setSpawnZone(sender, args);
+            return true;
+        }
         if (args.length == 1 && args[0].equalsIgnoreCase("rename")) {
             if (sender instanceof Player p) openList(p, true);
-            else msg(sender, "Il faut etre en jeu.", NamedTextColor.RED);
+            else msg(sender, "You must be in game.", NamedTextColor.RED);
             return true;
         }
         if (args.length < 2) return false;
         String action = args[0].toLowerCase(Locale.ROOT);
         String name = args[1].toLowerCase(Locale.ROOT);
         if (!name.matches("[a-z0-9_-]+") || name.equals("edit") || name.equals("reset")) {
-            msg(sender, "Nom invalide.", NamedTextColor.RED);
+            msg(sender, "Invalid name.", NamedTextColor.RED);
             return true;
         }
         String typed = name;
@@ -169,7 +180,7 @@ public class KitPlugin extends JavaPlugin implements Listener {
         Kit old = kits.get(name);
         if (action.equals("npc")) {
             if (!(sender instanceof Player p) || old == null) {
-                msg(sender, "Il faut etre en jeu et le kit doit exister.", NamedTextColor.RED);
+                msg(sender, "You must be in game and the kit must exist.", NamedTextColor.RED);
             } else {
                 spawnNpc(p, name);
             }
@@ -177,18 +188,18 @@ public class KitPlugin extends JavaPlugin implements Listener {
         }
         if (action.equals("delete")) {
             if (old == null) {
-                msg(sender, "Ce kit n'existe pas.", NamedTextColor.RED);
+                msg(sender, "This kit doesn't exist.", NamedTextColor.RED);
                 return true;
             }
             kits.remove(name);
             titles.remove(name);
         } else if (action.equals("create") || action.equals("update")) {
             if (!(sender instanceof Player p)) {
-                msg(sender, "Il faut etre en jeu.", NamedTextColor.RED);
+                msg(sender, "You must be in game.", NamedTextColor.RED);
                 return true;
             }
             if (action.equals("create") == (old != null)) {
-                msg(sender, old != null ? "Ce kit existe deja (utilise update)." : "Ce kit n'existe pas.", NamedTextColor.RED);
+                msg(sender, old != null ? "This kit already exists (use update)." : "This kit doesn't exist.", NamedTextColor.RED);
                 return true;
             }
             long cooldown = old == null ? 0 : old.cooldown();
@@ -202,10 +213,10 @@ public class KitPlugin extends JavaPlugin implements Listener {
             Map<Integer, ItemStack> items = new HashMap<>();
             for (int i = 0; i < SIZE; i++) {
                 ItemStack item = p.getInventory().getItem(i);
-                if (item != null && !item.isEmpty()) items.put(i, item.clone());
+                if (item != null && !item.isEmpty() && !isAnvil(item)) items.put(i, item.clone());
             }
             if (items.isEmpty()) {
-                msg(sender, "Ton inventaire est vide.", NamedTextColor.RED);
+                msg(sender, "Your inventory is empty.", NamedTextColor.RED);
                 return true;
             }
             kits.put(name, new Kit(items, cooldown));
@@ -217,7 +228,7 @@ public class KitPlugin extends JavaPlugin implements Listener {
         for (String uuid : players.getKeys(false)) players.set(uuid + ".layouts." + name, null);
         savePlayers();
         saveKits();
-        msg(sender, "Kit " + typed + " : " + action + " OK.", NamedTextColor.GREEN);
+        msg(sender, "Kit " + typed + ": " + action + " done.", NamedTextColor.GREEN);
         return true;
     }
 
@@ -233,7 +244,7 @@ public class KitPlugin extends JavaPlugin implements Listener {
             v.setPersistent(true);
             v.setRemoveWhenFarAway(false);
         });
-        msg(p, "PNJ du kit " + title(name) + " place.", NamedTextColor.GREEN);
+        msg(p, "NPC for kit " + title(name) + " placed.", NamedTextColor.GREEN);
     }
 
     private void removeNpc(CommandSender sender) {
@@ -241,11 +252,11 @@ public class KitPlugin extends JavaPlugin implements Listener {
             Entity target = p.getTargetEntity(5);
             if (target != null && target.getPersistentDataContainer().has(npcKey())) {
                 target.remove();
-                msg(p, "PNJ supprime.", NamedTextColor.GREEN);
+                msg(p, "NPC removed.", NamedTextColor.GREEN);
                 return;
             }
         }
-        msg(sender, "Regarde un PNJ de kit (5 blocs maximum).", NamedTextColor.RED);
+        msg(sender, "Look at a kit NPC (5 blocks max).", NamedTextColor.RED);
     }
 
     private NamespacedKey npcKey() {
@@ -262,7 +273,7 @@ public class KitPlugin extends JavaPlugin implements Listener {
         Kit kit = kits.get(name);
         if (kit != null) e.getRightClicked().customName(Component.text("Kit " + title(name), NamedTextColor.GOLD));
         if (!p.hasPermission("kit.use")) return;
-        if (kit == null) msg(p, "Ce kit n'existe plus.", NamedTextColor.RED);
+        if (kit == null) msg(p, "This kit no longer exists.", NamedTextColor.RED);
         else give(p, name, kit);
     }
 
@@ -290,7 +301,7 @@ public class KitPlugin extends JavaPlugin implements Listener {
     private void openTrim(Player p, TrimPattern pattern) {
         TrimMenu menu = new TrimMenu();
         menu.pattern = pattern;
-        menu.inv = Bukkit.createInventory(menu, 27, Component.text(pattern == null ? "Trim : motif" : "Trim : matiere"));
+        menu.inv = Bukkit.createInventory(menu, 27, Component.text(pattern == null ? "Trim: pattern" : "Trim: material"));
         int slot = 0;
         if (pattern == null) {
             for (TrimPattern value : patterns()) {
@@ -310,7 +321,7 @@ public class KitPlugin extends JavaPlugin implements Listener {
                 addChoice(menu, slot++, value, key, icon);
             }
         }
-        menu.inv.setItem(26, button(Material.BARRIER, "Retirer mon trim"));
+        menu.inv.setItem(26, button(Material.BARRIER, "Remove my trim"));
         p.openInventory(menu.inv);
     }
 
@@ -332,7 +343,7 @@ public class KitPlugin extends JavaPlugin implements Listener {
         if (e.getSlot() == 26) {
             players.set(path, null);
             savePlayers();
-            msg(p, "Trim retire pour tes prochains kits.", NamedTextColor.GREEN);
+            msg(p, "Trim removed from your next kits.", NamedTextColor.GREEN);
             Bukkit.getScheduler().runTask(this, () -> p.closeInventory());
         } else if (choice instanceof TrimPattern pattern) {
             Bukkit.getScheduler().runTask(this, () -> openTrim(p, pattern));
@@ -340,7 +351,7 @@ public class KitPlugin extends JavaPlugin implements Listener {
             players.set(path + ".pattern", patterns().getKey(menu.pattern).getKey());
             players.set(path + ".material", materials().getKey(material).getKey());
             savePlayers();
-            msg(p, "Trim sauvegarde pour tous tes kits.", NamedTextColor.GREEN);
+            msg(p, "Trim saved for all your kits.", NamedTextColor.GREEN);
             Bukkit.getScheduler().runTask(this, () -> p.closeInventory());
         }
     }
@@ -382,12 +393,12 @@ public class KitPlugin extends JavaPlugin implements Listener {
 
     private void openList(Player p, boolean rename) {
         if (kits.isEmpty()) {
-            msg(p, "Aucun kit pour le moment.", NamedTextColor.RED);
+            msg(p, "There are no kits yet.", NamedTextColor.RED);
             return;
         }
         KitList list = new KitList();
         list.rename = rename;
-        list.inv = Bukkit.createInventory(list, 54, Component.text(rename ? "Renommer un kit" : "Modifier un kit"));
+        list.inv = Bukkit.createInventory(list, 54, Component.text(rename ? "Rename a kit" : "Edit a kit"));
         int slot = 0;
         for (Map.Entry<String, Kit> entry : kits.entrySet()) {
             if (slot >= 54) break;
@@ -414,7 +425,7 @@ public class KitPlugin extends JavaPlugin implements Listener {
                 openEditor(p, id, kit);
             } else if (p.hasPermission("kit.admin")) {
                 renaming.put(p.getUniqueId(), id);
-                msg(p, "Ecris le nouveau nom de " + title(id) + " dans le chat (ou : annuler).", NamedTextColor.YELLOW);
+                msg(p, "Type the new name for " + title(id) + " in chat (or: cancel).", NamedTextColor.YELLOW);
             }
         });
     }
@@ -430,14 +441,14 @@ public class KitPlugin extends JavaPlugin implements Listener {
     }
 
     private void rename(Player p, String id, String name) {
-        if (name.equals("annuler") || !kits.containsKey(id)) {
-            msg(p, "Renommage annule.", NamedTextColor.YELLOW);
+        if (name.equals("cancel") || !kits.containsKey(id)) {
+            msg(p, "Rename cancelled.", NamedTextColor.YELLOW);
             return;
         }
         String other = idOf(name);
         if (!name.matches("[a-z0-9_-]+") || name.equals("edit") || name.equals("reset")
                 || (other != null && !other.equals(id))) {
-            msg(p, "Nom invalide ou deja pris (lettres, chiffres, - et _ seulement).", NamedTextColor.RED);
+            msg(p, "Invalid or already used name (letters, numbers, - and _ only).", NamedTextColor.RED);
             return;
         }
         titles.put(id, name);
@@ -449,7 +460,119 @@ public class KitPlugin extends JavaPlugin implements Listener {
                 }
             }
         }
-        msg(p, "Kit renomme en " + name + ".", NamedTextColor.GREEN);
+        msg(p, "Kit renamed to " + name + ".", NamedTextColor.GREEN);
+    }
+
+    // ---------- Enclume du spawn ----------
+    private static final int ANVIL_SLOT = 8; // 9e case de la barre rapide
+
+    private static class CustomMenu implements InventoryHolder {
+        Inventory inv;
+        @Override public Inventory getInventory() { return inv; }
+    }
+
+    private NamespacedKey anvilKey() {
+        return new NamespacedKey(this, "anvil");
+    }
+
+    private boolean isAnvil(ItemStack item) {
+        return item != null && item.hasItemMeta()
+                && item.getItemMeta().getPersistentDataContainer().has(anvilKey());
+    }
+
+    private void setSpawnZone(CommandSender sender, String[] args) {
+        if (!(sender instanceof Player p)) {
+            msg(sender, "You must be in game.", NamedTextColor.RED);
+            return;
+        }
+        int radius = 30;
+        if (args.length > 1) {
+            try {
+                radius = Integer.parseInt(args[1]);
+            } catch (NumberFormatException e) {
+                msg(p, "The radius must be a number.", NamedTextColor.RED);
+                return;
+            }
+        }
+        getConfig().set("spawn.location", p.getLocation());
+        getConfig().set("spawn.radius", radius);
+        saveConfig();
+        msg(p, "Spawn zone set (radius " + radius + " blocks).", NamedTextColor.GREEN);
+    }
+
+    private void updateAnvils() {
+        Location spawn = getConfig().getLocation("spawn.location");
+        double radius = getConfig().getInt("spawn.radius");
+        for (Player p : Bukkit.getOnlinePlayers()) {
+            boolean inside = spawn != null && p.getWorld().equals(spawn.getWorld())
+                    && p.getLocation().distanceSquared(spawn) <= radius * radius;
+            PlayerInventory inv = p.getInventory();
+            if (!inside) {
+                for (int i = 0; i < SIZE; i++) {
+                    if (isAnvil(inv.getItem(i))) inv.setItem(i, null);
+                }
+                continue;
+            }
+            ItemStack current = inv.getItem(ANVIL_SLOT);
+            if (current == null || current.isEmpty()) {
+                ItemStack anvil = button(Material.ANVIL, "Customize");
+                ItemMeta meta = anvil.getItemMeta();
+                meta.getPersistentDataContainer().set(anvilKey(), PersistentDataType.BYTE, (byte) 1);
+                anvil.setItemMeta(meta);
+                inv.setItem(ANVIL_SLOT, anvil);
+            }
+        }
+    }
+
+    private void openCustomMenu(Player p) {
+        CustomMenu menu = new CustomMenu();
+        menu.inv = Bukkit.createInventory(menu, 27, Component.text("What do you want to customize?"));
+        menu.inv.setItem(11, button(Material.SENTRY_ARMOR_TRIM_SMITHING_TEMPLATE, "Custom Trims"));
+        menu.inv.setItem(15, button(Material.CHEST, "Custom Kits"));
+        p.openInventory(menu.inv);
+    }
+
+    @EventHandler
+    public void onAnvilUse(PlayerInteractEvent e) {
+        if (!isAnvil(e.getItem()) || !e.getAction().isRightClick()) return;
+        e.setCancelled(true); // empeche de poser l'enclume
+        if (e.getHand() == EquipmentSlot.HAND && e.getPlayer().hasPermission("kit.use")) openCustomMenu(e.getPlayer());
+    }
+
+    @EventHandler
+    public void onCustomClick(InventoryClickEvent e) {
+        Player p = (Player) e.getWhoClicked();
+        int hotbar = e.getHotbarButton();
+        if (isAnvil(e.getCurrentItem()) || isAnvil(e.getCursor())
+                || (hotbar >= 0 && isAnvil(p.getInventory().getItem(hotbar)))
+                || (e.getClick() == ClickType.SWAP_OFFHAND && isAnvil(p.getInventory().getItemInOffHand()))) {
+            e.setCancelled(true);
+        }
+        if (!(e.getView().getTopInventory().getHolder() instanceof CustomMenu menu)) return;
+        e.setCancelled(true);
+        if (e.getClickedInventory() != menu.inv) return;
+        if (e.getSlot() == 11) Bukkit.getScheduler().runTask(this, () -> openTrim(p, null));
+        if (e.getSlot() == 15) Bukkit.getScheduler().runTask(this, () -> openList(p, false));
+    }
+
+    @EventHandler
+    public void onCustomDrag(InventoryDragEvent e) {
+        if (e.getView().getTopInventory().getHolder() instanceof CustomMenu) e.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onAnvilDrop(PlayerDropItemEvent e) {
+        if (isAnvil(e.getItemDrop().getItemStack())) e.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onAnvilSwap(PlayerSwapHandItemsEvent e) {
+        if (isAnvil(e.getMainHandItem()) || isAnvil(e.getOffHandItem())) e.setCancelled(true);
+    }
+
+    @EventHandler
+    public void onAnvilDeath(PlayerDeathEvent e) {
+        e.getDrops().removeIf(this::isAnvil);
     }
 
     private int[] layout(Player p, String name, Kit kit) {
@@ -469,7 +592,7 @@ public class KitPlugin extends JavaPlugin implements Listener {
         String path = p.getUniqueId() + ".used." + name;
         long left = players.getLong(path) + kit.cooldown() * 1000 - System.currentTimeMillis();
         if (left > 0 && !p.hasPermission("kit.admin")) {
-            msg(p, "Attends encore " + (left + 999) / 1000 + " s.", NamedTextColor.RED);
+            msg(p, "Please wait " + (left + 999) / 1000 + " s.", NamedTextColor.RED);
             return;
         }
         int[] layout = layout(p, name, kit);
@@ -488,7 +611,7 @@ public class KitPlugin extends JavaPlugin implements Listener {
                 .forEach(rest -> p.getWorld().dropItemNaturally(p.getLocation(), rest));
         players.set(path, System.currentTimeMillis());
         savePlayers();
-        msg(p, "Kit " + title(name) + " recu !", NamedTextColor.GREEN);
+        msg(p, "Kit " + title(name) + " received!", NamedTextColor.GREEN);
     }
 
     // Menu : lignes 1-3 = inventaire, ligne 4 = barre rapide, ligne 5 = main gauche + bouton
@@ -503,12 +626,12 @@ public class KitPlugin extends JavaPlugin implements Listener {
         ed.name = name;
         ed.kit = kit;
         ed.layout = layout(p, name, kit);
-        ed.inv = Bukkit.createInventory(ed, 45, Component.text("Modifier : " + title(name)));
+        ed.inv = Bukkit.createInventory(ed, 45, Component.text("Editing: " + title(name)));
         for (int gui = 37; gui < 44; gui++) ed.inv.setItem(gui, button(Material.GRAY_STAINED_GLASS_PANE, " "));
-        ed.inv.setItem(SAVE_BUTTON, button(Material.LIME_CONCRETE, "Sauvegarder"));
+        ed.inv.setItem(SAVE_BUTTON, button(Material.LIME_CONCRETE, "Save"));
         render(ed);
         p.openInventory(ed.inv);
-        msg(p, "Clique sur deux cases pour les echanger. Case en bas a gauche = main gauche.", NamedTextColor.YELLOW);
+        msg(p, "Click two slots to swap them. Bottom-left slot = off hand.", NamedTextColor.YELLOW);
     }
 
     private void render(Editor ed) {
@@ -535,11 +658,11 @@ public class KitPlugin extends JavaPlugin implements Listener {
         Player p = (Player) e.getWhoClicked();
         if (e.getSlot() == SAVE_BUTTON) {
             if (kits.get(ed.name) != ed.kit) {
-                msg(p, "Le kit a ete modifie par un admin, rouvre le menu.", NamedTextColor.RED);
+                msg(p, "An admin changed this kit, please reopen the menu.", NamedTextColor.RED);
             } else {
                 players.set(p.getUniqueId() + ".layouts." + ed.name, Arrays.stream(ed.layout).boxed().toList());
                 savePlayers();
-                msg(p, "Ta version du kit est sauvegardee.", NamedTextColor.GREEN);
+                msg(p, "Your kit layout has been saved.", NamedTextColor.GREEN);
             }
             Bukkit.getScheduler().runTask(this, () -> p.closeInventory());
             return;
@@ -548,7 +671,7 @@ public class KitPlugin extends JavaPlugin implements Listener {
         if (slot < 0) return;
         if (ed.selected < 0) {
             ed.selected = slot;
-            p.sendActionBar(Component.text("Case choisie, clique sur la destination."));
+            p.sendActionBar(Component.text("Slot selected, click the destination."));
         } else {
             int tmp = ed.layout[ed.selected];
             ed.layout[ed.selected] = ed.layout[slot];
@@ -583,7 +706,7 @@ public class KitPlugin extends JavaPlugin implements Listener {
         try {
             yml.save(new File(getDataFolder(), file));
         } catch (IOException ex) {
-            getLogger().severe("Impossible de sauvegarder " + file + " : " + ex.getMessage());
+            getLogger().severe("Could not save " + file + " : " + ex.getMessage());
         }
     }
 
