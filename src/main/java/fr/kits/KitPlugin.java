@@ -711,7 +711,8 @@ public class KitPlugin extends JavaPlugin implements Listener {
         if (!countingDown.add(id)) return; // deja en cours
         // apres la pause de 1 s : obscurite et blocage
         Bukkit.getScheduler().runTaskLater(this, () -> {
-            if (!p.isOnline()) return;
+            if (!p.isOnline() || kits.get(name) != kit) return;
+            p.getInventory().clear(); // vide apres la pause de 1 s, avant le 3, 2, 1
             frozen.add(id);
             p.addPotionEffect(new PotionEffect(PotionEffectType.DARKNESS, 60, 0, false, false, false));
         }, 20L);
