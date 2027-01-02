@@ -169,6 +169,13 @@ public class KitPlugin extends JavaPlugin implements Listener {
             removeNpc(sender);
             return true;
         }
+        if (args.length == 2 && args[0].equalsIgnoreCase("anvil")
+                && (args[1].equalsIgnoreCase("on") || args[1].equalsIgnoreCase("off"))) {
+            getConfig().set("spawn.anvil", args[1].equalsIgnoreCase("on"));
+            saveConfig();
+            msg(sender, "Anvil " + args[1].toLowerCase(Locale.ROOT) + ".", NamedTextColor.GREEN);
+            return true;
+        }
         if (args.length >= 1 && args[0].equalsIgnoreCase("item")) {
             itemCommand(sender, args);
             return true;
@@ -505,7 +512,9 @@ public class KitPlugin extends JavaPlugin implements Listener {
         ItemMeta meta = anvil.getItemMeta();
         meta.getPersistentDataContainer().set(anvilKey(), PersistentDataType.BYTE, (byte) 1);
         anvil.setItemMeta(meta);
-        result.put(Math.max(0, Math.min(8, getConfig().getInt("spawn.slot", 8))), anvil);
+        if (getConfig().getBoolean("spawn.anvil", true)) {
+            result.put(Math.max(0, Math.min(8, getConfig().getInt("spawn.slot", 8))), anvil);
+        }
         ConfigurationSection sec = getConfig().getConfigurationSection("items");
         if (sec != null) {
             for (String name : sec.getKeys(false)) {
